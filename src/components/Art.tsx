@@ -19,7 +19,7 @@ export function Bottle() {
       <rect x="44" y="46" width="12" height="9" fill={g} stroke={g2} />
       <rect x="22" y="55" width="56" height="95" rx="10" fill="rgba(236,210,168,.18)" stroke={g2} />
       <rect x="27" y="88" width="46" height="57" rx="6" fill="#e3c27a" opacity=".75" />
-      <circle cx="50" cy="102" r="9" fill="#2f352f" stroke={g2} />
+      <circle cx="50" cy="102" r="9" fill="#12301f" stroke={g2} />
     </svg>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer, Sparkles } from "@react-three/drei";
-import { useEffect, useMemo, useRef } from "react";
+import { Environment, Lightformer, Sparkles, useGLTF } from "@react-three/drei";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
 const FOV = 40, CAM_Z = 7;
@@ -45,42 +45,61 @@ function useSmokeTexture() {
 }
 
 const Stone = ({ pos, size }: { pos: [number, number, number]; size: [number, number, number] }) => (
-  <mesh position={pos}><boxGeometry args={size} /><meshStandardMaterial color="#54473b" roughness={0.97} /></mesh>
+  <mesh position={pos}><boxGeometry args={size} /><meshStandardMaterial color="#33423a" roughness={0.97} /></mesh>
 );
 
-/* ---------- Scene 1: perfume bottles ---------- */
-function Bottle({ cap = "#c9a27a", liquid = "#e8c46a", position = [0, 0, 0] as [number, number, number], scale = 1, rot = 0 }) {
-  const rib = useRibTexture();
+/* ---------- Scene 1: perfume bottles (real Blender models, see /blender) ---------- */
+const BOTTLES = { square: "/models/bottle_square.glb", round: "/models/bottle_round.glb" } as const;
+const TREE = "/models/luban_tree.glb";
+useGLTF.preload(BOTTLES.square); useGLTF.preload(BOTTLES.round);
+
+/** Tune the exported PBR materials for the realtime canvas (cheap glass: blended shell, no transmission pass). */
+function useTuned(url: string, liquid?: string) {
+  const { scene } = useGLTF(url);
+  return useMemo(() => {
+    const root = scene.clone(true);
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = (m.material as THREE.MeshStandardMaterial).clone();
+      m.material = mat;
+      if (mat.name === "Glass") {
+        Object.assign(mat, { transparent: true, depthWrite: false, opacity: 0.22, envMapIntensity: 1.6 });
+        m.renderOrder = 3;
+      } else if (mat.name.startsWith("Liquid")) {
+        mat.transparent = false; mat.opacity = 1;
+        if (liquid) mat.color.set(liquid);
+        mat.emissive = mat.color.clone().multiplyScalar(0.6); mat.emissiveIntensity = 0.8;
+        m.renderOrder = 1;
+      } else if (mat.metalness > 0.5) {
+        mat.envMapIntensity = 1.9;
+      } else if (mat.name === "DipTube") {
+        m.renderOrder = 2;
+      }
+    });
+    return root;
+  }, [scene, liquid]);
+}
+function Bottle({ kind = "square", liquid, position = [0, 0, 0], scale = 1, rot = 0 }: { kind?: keyof typeof BOTTLES; liquid?: string; position?: [number, number, number]; scale?: number; rot?: number }) {
+  const model = useTuned(BOTTLES[kind], liquid);
   return (
     <group position={position} scale={scale} rotation={[0, rot, 0]}>
-      <group position={[0, -1.4, 0]}>
-        <mesh>
-          <latheGeometry args={[liquidProfile, 40]} />
-          <meshStandardMaterial color={liquid} roughness={0.2} emissive={liquid} emissiveIntensity={0.5} />
-        </mesh>
-        {/* glass: cheap transparent shell (no transmission pass) */}
-        <mesh renderOrder={2}>
-          <latheGeometry args={[glassProfile, 56]} />
-          <meshPhysicalMaterial color="#ffffff" transparent opacity={0.3} roughness={0.04} bumpMap={rib} bumpScale={1.2} envMapIntensity={1.4} clearcoat={1} depthWrite={false} />
-        </mesh>
-        <group position={[0, 0.75, 0.665]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.2, 0.2, 0.04, 32]} /><meshStandardMaterial color="#d9d2c4" metalness={1} roughness={0.25} /></mesh>
-          <mesh><torusGeometry args={[0.14, 0.014, 8, 32]} /><meshStandardMaterial color="#3a3226" metalness={0.6} roughness={0.4} /></mesh>
-        </group>
-        <mesh position={[0, 0.03, 0]}><cylinderGeometry args={[0.68, 0.68, 0.07, 48]} /><meshStandardMaterial color={cap} metalness={1} roughness={0.25} /></mesh>
-        <mesh position={[0, 1.93, 0]}><cylinderGeometry args={[0.26, 0.26, 0.1, 32]} /><meshStandardMaterial color={cap} metalness={1} roughness={0.2} /></mesh>
-        <mesh position={[0, 1.98, 0]}><latheGeometry args={[capProfile, 40]} /><meshStandardMaterial color={cap} metalness={1} roughness={0.22} envMapIntensity={1.8} /></mesh>
-      </group>
+      <group position={[0, -1.4, 0]} scale={1.15}><primitive object={model} /></group>
     </group>
   );
+}
+function LubanTree() {
+  const tree = useTuned(TREE);
+  // Blender model: ~3.4 x 3.8 (w x d), y from -0.36 to 3.66 -> centre it on the stage origin.
+  return <group position={[-0.2, -1.65, 0]}><primitive object={tree} /></group>;
 }
 function Pair() {
   return (
     <group position={[-0.62, 0.45, 0]}>
       <Stone pos={[0, -1.675, 0]} size={[1.7, 0.55, 1.5]} />
-      <Bottle />
+      <Suspense fallback={null}><Bottle kind="square" /></Suspense>
       <Stone pos={[1.5, -2.1, -0.9]} size={[1.2, 0.5, 1.1]} />
-      <Bottle cap="#c4c9cf" liquid="#f0e2a8" position={[1.5, -0.9, -0.9]} scale={0.7} rot={-0.45} />
+      <Suspense fallback={null}><Bottle kind="round" position={[1.5, -0.9, -0.9]} scale={0.7} rot={-0.45} /></Suspense>
     </group>
   );
 }
@@ -187,8 +206,9 @@ export default function Scene() {
       <ambientLight intensity={0.3} />
       <directionalLight position={[4, 6, 4]} intensity={2.4} color="#ffe2b8" />
       <pointLight position={[-5, -1, 3]} intensity={30} color="#c9a27a" />
-      <pointLight position={[4, -3, -2]} intensity={18} color="#b4d7de" />
+      <pointLight position={[4, -3, -2]} intensity={18} color="#9fd8b4" />
       <Anchored name="hero" base={0.4} size={[3.1, 3.9]}><Pair /></Anchored>
+      <Anchored name="story" base={0.3} size={[3.8, 4.1]}><Suspense fallback={null}><LubanTree /></Suspense></Anchored>
       <Anchored name="contact" base={-0.15} size={[3.5, 3.6]}><Bukhoor /></Anchored>
       <Sparkles count={30} scale={[14, 10, 6]} size={1.6} speed={0.12} color="#ecd2a8" opacity={0.3} noise={0.4} />
       {/* reflections are rendered once (frames=1) and never again */}
@@ -196,7 +216,7 @@ export default function Scene() {
         <Lightformer form="rect" intensity={4} color="#ffe2b8" position={[0, 5, -6]} scale={[14, 4, 1]} />
         <Lightformer form="rect" intensity={3} color="#ffffff" position={[-6, 1, 2]} rotation-y={Math.PI / 2} scale={[8, 6, 1]} />
         <Lightformer form="rect" intensity={2.5} color="#c9a27a" position={[6, 0, 3]} rotation-y={-Math.PI / 2} scale={[8, 6, 1]} />
-        <Lightformer form="ring" intensity={3} color="#b4d7de" position={[0, -4, 4]} scale={6} />
+        <Lightformer form="ring" intensity={3} color="#9fd8b4" position={[0, -4, 4]} scale={6} />
       </Environment>
     </Canvas>
   );
