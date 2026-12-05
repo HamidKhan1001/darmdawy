@@ -74,7 +74,7 @@ def save_image(name, rgb, data=False):
 
 # ---------------------------------------------------------------- materials
 def material(name, color=(1, 1, 1), tex=None, nrm=None, nrm_strength=1.0, rough=0.5, metal=0.0,
-             alpha=1.0, double=False, coat=0.0, emit=None, ior=None):
+             alpha=1.0, double=False, coat=0.0, emit=None, ior=None, trans=0.0, vcol=False, sheen=0.0, vcol_alpha=False):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -91,10 +91,33 @@ def material(name, color=(1, 1, 1), tex=None, nrm=None, nrm_strength=1.0, rough=
     if emit:
         bsdf.inputs["Emission Color"].default_value = (*emit[0], 1)
         bsdf.inputs["Emission Strength"].default_value = emit[1]
+    if trans:
+        bsdf.inputs["Transmission Weight"].default_value = trans
+    if sheen:
+        bsdf.inputs["Sheen Weight"].default_value = sheen
+    src = None
     if tex is not None:
         t = nt.nodes.new("ShaderNodeTexImage")
         t.image = tex
-        nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+        src = t.outputs["Color"]
+    if vcol:
+        vc = nt.nodes.new("ShaderNodeVertexColor")
+        vc.layer_name = "Col"
+        mx = nt.nodes.new("ShaderNodeMix")
+        mx.data_type = "RGBA"
+        mx.blend_type = "MULTIPLY"
+        mx.inputs["Factor"].default_value = 1.0
+        if src is None:
+            mx.inputs["A"].default_value = (*color, 1)
+        else:
+            nt.links.new(src, mx.inputs["A"])
+        nt.links.new(vc.outputs["Color"], mx.inputs["B"])
+        src = mx.outputs["Result"]
+        if vcol_alpha:
+            nt.links.new(vc.outputs["Alpha"], bsdf.inputs["Alpha"])
+            alpha = 0.99
+    if src is not None:
+        nt.links.new(src, bsdf.inputs["Base Color"])
     if nrm is not None:
         t = nt.nodes.new("ShaderNodeTexImage")
         t.image = nrm
@@ -102,7 +125,7 @@ def material(name, color=(1, 1, 1), tex=None, nrm=None, nrm_strength=1.0, rough=
         n.inputs["Strength"].default_value = nrm_strength
         nt.links.new(t.outputs["Color"], n.inputs["Color"])
         nt.links.new(n.outputs["Normal"], bsdf.inputs["Normal"])
-    if alpha < 1.0:
+    if alpha < 1.0 or vcol_alpha:
         try:
             m.blend_method = "BLEND"
         except Exception:
@@ -188,7 +211,7 @@ def tube(bm, uv, pts, radii, sides=12, amp=0.0, freq=2.0, ridge=0.0, nridge=7, s
     return frames
 
 
-def revolve(bm, uv, prof, seg=96, flute=0, flute_amp=0.0, y0=0.0):
+def revolve(bm, uv, prof, seg=96, flute=0, flute_amp=0.0, y0=0.0, fn=None):
     """Lathe a super-ellipse cross-section. prof = [(a, b, y, n)]; keep order
     outside-bottom -> up -> rim -> down inside so normals face outward."""
     rings = []
@@ -198,6 +221,8 @@ def revolve(bm, uv, prof, seg=96, flute=0, flute_amp=0.0, y0=0.0):
             t = 2 * math.pi * j / seg
             c, s = math.cos(t), math.sin(t)
             k = 1 + (flute_amp * math.cos(flute * t) if flute and a > 0.05 else 0)
+            if fn is not None and a > 0.02:
+                k *= fn(t, y)
             x = a * k * math.copysign(abs(c) ** (2 / e), c)
             z = b * k * math.copysign(abs(s) ** (2 / e), s)
             ring.append(bm.verts.new((x, z, y + y0)))
@@ -227,11 +252,66 @@ def add_geo(bm, uv, verts, faces, uvs, mtx):
             lp[uv].uv = uvs[i]
 
 
-def export(name, ob_names=None):
+def export(name, ob_names=None, draco=False):
     path = os.path.join(OUT, name + ".glb")
     bpy.ops.export_scene.gltf(
         filepath=path, export_format="GLB", export_image_format="JPEG", export_jpeg_quality=90,
         export_apply=True, export_yup=True, export_cameras=False, export_lights=False,
+        export_draco_mesh_compression_enable=draco, export_draco_mesh_compression_level=6,
+        export_draco_position_quantization=14, export_draco_normal_quantization=10, export_draco_texcoord_quantization=12,
     )
     print("EXPORTED", path, os.path.getsize(path) // 1024, "KB")
     return path
+
+
+def resample(prof, step):
+    """Linear-resample a (a,b,y,n) profile so lathe relief has enough rings."""
+    out = [prof[0]]
+    for p, q in zip(prof, prof[1:]):
+        d = max(abs(q[2] - p[2]), abs(q[0] - p[0]), abs(q[1] - p[1]))
+        k = max(1, int(d / step))
+        for i in range(1, k + 1):
+            t = i / k
+            out.append(tuple(p[j] + (q[j] - p[j]) * t for j in range(4)))
+    return out
+
+
+def arch_outline(w, zb, zs, zt, rc=0.08, nc=6, na=36):
+    """CCW outline in (x, z): flat bottom with rounded corners, straight sides, elliptical arch top."""
+    pts = []
+    for i in range(nc + 1):
+        a = -math.pi / 2 + (math.pi / 2) * i / nc
+        pts.append((w - rc + rc * math.cos(a), zb + rc + rc * math.sin(a)))
+    for i in range(1, na):
+        a = math.pi * i / na
+        pts.append((w * math.cos(a), zs + (zt - zs) * math.sin(a)))
+    for i in range(nc + 1):
+        a = math.pi + (math.pi / 2) * i / nc
+        pts.append((-w + rc + rc * math.cos(a), zb + rc + rc * math.sin(a)))
+    return pts
+
+
+def prism(bm, pts, y0, y1, bevel=0.0, seg=3):
+    """Extrude an (x,z) outline between y0..y1 (closed, optional bevel on the two caps)."""
+    f = [bm.verts.new((x, y0, z)) for x, z in pts]
+    b = [bm.verts.new((x, y1, z)) for x, z in pts]
+    n = len(pts)
+    ff = bm.faces.new(f)
+    fb = bm.faces.new(b[::-1])
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((f[i], f[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if bevel:
+        edges = [e for e in bm.edges if (all(v.co.y == y0 for v in e.verts) or all(v.co.y == y1 for v in e.verts))]
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=seg, profile=0.6, affect="EDGES")
+    return ff, fb
+
+
+def set_vcol(ob, fn):
+    """Attach a vertex colour layer 'Col' from fn(co)->(r,g,b)."""
+    me = ob.data
+    ca = me.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    for i, v in enumerate(me.vertices):
+        r, g, b = fn(v.co)
+        ca.data[i].color = (r, g, b, 1.0)
