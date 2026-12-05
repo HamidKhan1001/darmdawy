@@ -9,8 +9,6 @@ const unitsPerPx = (H: number) => (2 * CAM_Z * Math.tan(THREE.MathUtils.degToRad
 const v = (pts: number[][]) => pts.map(([x, y]) => new THREE.Vector2(x, y));
 
 /* ---------- shared geometry / textures (created once) ---------- */
-const jarProfile = v([[0, 0], [0.74, 0], [0.78, 0.05], [0.78, 0.95], [0.72, 1], [0, 1]]);
-const dishProfile = v([[0, 0], [0.3, 0], [0.55, 0.16], [0.6, 0.2], [0.55, 0.2], [0.3, 0.06], [0, 0.06]]);
 
 function useSmokeTexture() {
   return useMemo(() => {
@@ -29,7 +27,7 @@ function useSmokeTexture() {
 /* ---------- shared animation clock (wind etc.) ---------- */
 const wind = { uTime: { value: 0 } };
 const DRACO = "/draco/";
-const MODELS = { arch: "/models/bottle_arch.glb", fluted: "/models/bottle_fluted.glb", tree: "/models/luban_tree.glb" } as const;
+const MODELS = { arch: "/models/bottle_arch.glb", fluted: "/models/bottle_fluted.glb", tree: "/models/luban_tree.glb", bukhoor: "/models/bukhoor.glb" } as const;
 Object.values(MODELS).forEach((u) => useGLTF.preload(u, DRACO));
 
 /** Vertex wind: slow trunk/limb sway with gusts + fast leaf flutter, all driven by one uniform. */
@@ -83,6 +81,8 @@ function useModel(url: string, liquid?: string) {
         addWind(mat, "tree");
       } else if (n === "Grass") {
         mat.side = THREE.DoubleSide; addWind(mat, "grass");
+      } else if (n === "Coal") {
+        mat.emissive = new THREE.Color("#ff4a0c"); mat.emissiveIntensity = 1.8; mat.emissiveMap = mat.emissiveMap ?? null;
       } else if (n === "Rock") {
         mat.envMapIntensity = 0.45; mat.color.setScalar(0.75);
       } else if (n === "Soil") {
@@ -198,7 +198,7 @@ function Smoke() {
     });
   });
   return (
-    <group ref={group} position={[0.95, -0.8, 0.1]}>
+    <group ref={group} position={[0.95, -0.25, 0.1]}>
       {Array.from({ length: N }).map((_, i) => (
         <sprite key={i}><spriteMaterial map={tex} transparent depthWrite={false} opacity={0} /></sprite>
       ))}
@@ -206,29 +206,22 @@ function Smoke() {
   );
 }
 function Bukhoor() {
-  const chunks = useMemo(() => [[-0.3, 0.1, 0.5], [0.2, 0.05, 0.62], [-0.05, 0.06, 0.75], [0.35, 0.04, 0.45]] as const, []);
+  const model = useModel(MODELS.bukhoor);
+  const coal = useMemo(() => { let m: THREE.MeshPhysicalMaterial | undefined; model.traverse((o) => { const mm = (o as THREE.Mesh).material as THREE.MeshPhysicalMaterial | undefined; if (mm?.name === "Coal") m = mm; }); return m; }, [model]);
+  const glow = useRef<THREE.PointLight>(null!);
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    const f = 0.75 + 0.25 * Math.sin(t * 3.1) * Math.sin(t * 1.7 + 1) + 0.1 * Math.sin(t * 9.0);
+    if (coal) coal.emissiveIntensity = 1.8 * f;
+    if (glow.current) glow.current.intensity = 3.2 * f;
+  });
   return (
-    <group position={[0, 0, 0]}>
+    <group>
       <Plinth pos={[0, -1.35, 0]} size={[3.4, 0.5, 1.8]} />
-      {/* jar */}
-      <group position={[-0.8, -1.1, -0.1]}>
-        <mesh><latheGeometry args={[jarProfile, 40]} /><meshStandardMaterial color="#2a1c14" roughness={0.3} metalness={0.2} envMapIntensity={1.2} /></mesh>
-        <mesh position={[0, 1.15, 0]}><cylinderGeometry args={[0.8, 0.8, 0.32, 40]} /><meshStandardMaterial color="#c9a27a" metalness={1} roughness={0.22} envMapIntensity={1.8} /></mesh>
-        <mesh position={[0, 1.33, 0]}><cylinderGeometry args={[0.5, 0.8, 0.06, 40]} /><meshStandardMaterial color="#d8b98d" metalness={1} roughness={0.25} /></mesh>
-        <mesh position={[0, 0.5, 0.79]} rotation={[Math.PI / 2, 0, 0]}><torusGeometry args={[0.2, 0.02, 8, 32]} /><meshStandardMaterial color="#c9a27a" metalness={1} roughness={0.3} /></mesh>
-      </group>
-      {/* gold dish with coal and frankincense */}
-      <group position={[0.95, -1.1, 0.1]}>
-        <mesh><latheGeometry args={[dishProfile, 32]} /><meshStandardMaterial color="#c9a27a" metalness={1} roughness={0.25} side={THREE.DoubleSide} envMapIntensity={1.6} /></mesh>
-        <mesh position={[0, 0.14, 0]}><sphereGeometry args={[0.2, 16, 12]} /><meshStandardMaterial color="#3a0f06" emissive="#ff5a1f" emissiveIntensity={1.6} roughness={0.8} /></mesh>
-        <pointLight position={[0, 0.5, 0.2]} intensity={3} distance={3} color="#ff8a3d" />
-      </group>
-      {chunks.map(([x, y, z], i) => (
-        <mesh key={i} position={[x + 0.4, -1.08 + y, z - 0.2]} rotation={[i, i * 2, 0]} scale={0.1 + (i % 2) * 0.04}>
-          <dodecahedronGeometry args={[1, 0]} /><meshStandardMaterial color="#efe2c4" roughness={0.6} />
-        </mesh>
-      ))}
+      <group position={[0, -1.1, 0]}><primitive object={model} /></group>
+      <pointLight ref={glow} position={[0.95, -0.25, 0.3]} distance={3} color="#ff8a3d" />
       <Smoke />
+      <ContactShadows position={[0, -1.095, 0]} opacity={0.5} scale={5} blur={2.2} far={1.2} resolution={256} />
     </group>
   );
 }
@@ -309,7 +302,7 @@ export default function Scene() {
       <GlintLight />
       <Anchored name="hero" base={0.4} size={[3.6, 4.9]}><Pair /></Anchored>
       <Anchored name="story" base={0.3} size={[3.3, 3.7]}><Suspense fallback={null}><LubanTree /></Suspense></Anchored>
-      <Anchored name="contact" base={-0.15} size={[3.5, 3.6]}><Bukhoor /></Anchored>
+      <Anchored name="contact" base={-0.15} size={[3.5, 3.6]}><Suspense fallback={null}><Bukhoor /></Suspense></Anchored>
       <Sparkles count={30} scale={[14, 10, 6]} size={1.6} speed={0.12} color="#ecd2a8" opacity={0.3} noise={0.4} />
       {/* generated studio HDRI (blender/make_hdri.py): softboxes + warm shelf LEDs for real reflections */}
       <Environment files="/hdri/studio.hdr" environmentIntensity={1.0} environmentRotation={[0, 0.5, 0]} />
