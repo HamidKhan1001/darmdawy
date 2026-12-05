@@ -4,11 +4,11 @@ export type Product = { id: string; cat: Category; ar: string; en: string; price
 
 export const products: Product[] = [
   // Perfumes
-  { id: "opal", cat: "perfumes", ar: "عطر اوبال", en: "Opal Perfume", price: 448, was: 537 },
-  { id: "bos", cat: "perfumes", ar: "عطر بوس", en: "Bos Perfume", price: 448, was: 537 },
+  { id: "opal", cat: "perfumes", ar: "عطر اوبال", en: "Opal Perfume", price: 448, was: 537, image: "/products/opal.jpg" },
+  { id: "bos", cat: "perfumes", ar: "عطر بوس", en: "Bos Perfume", price: 448, was: 537, image: "/products/bos.jpg" },
   { id: "zeraf", cat: "perfumes", ar: "عطر زراف", en: "Zeraf Perfume", price: 448 },
   { id: "moudi", cat: "perfumes", ar: "معطر موضي", en: "Moudi Room Spray", price: 99 },
-  { id: "luxury", cat: "perfumes", ar: "عطر لاكسري", en: "Luxury Perfume", price: 448 },
+  { id: "luxury", cat: "perfumes", ar: "عطر لاكسري", en: "Luxury Perfume", price: 448, image: "/products/luxury.jpg" },
   { id: "samou", cat: "perfumes", ar: "عطر سمو", en: "Samou Perfume", price: 530, was: 636 },
   { id: "ghaym", cat: "perfumes", ar: "عطر غيم", en: "Ghaym Perfume", price: 448, was: 537 },
   { id: "ghina", cat: "perfumes", ar: "عطر غنى", en: "Ghina Perfume", price: 530, was: 636 },
